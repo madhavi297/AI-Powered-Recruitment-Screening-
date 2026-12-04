@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { analyzeResumeWithAI, generateAssessmentWithAI } from "@/lib/ai/engine";
+import { isRecruiterRequestAuthenticated } from "@/lib/recruiterAuth";
 import { getJobById, listApplications, upsertApplication } from "@/lib/storage";
 import { ApplicationRecord, JobPosting } from "@/types/recruitment";
 
@@ -14,9 +15,26 @@ const ApplySchema = z.object({
   resumeText: z.string().min(40, "Please provide resume content (at least 40 characters)"),
 });
 
-export async function GET() {
-  const applications = listApplications();
-  return NextResponse.json({ applications });
+export async function GET(request: NextRequest) {
+  const allApps = await listApplications();
+  if (isRecruiterRequestAuthenticated()) {
+    return NextResponse.json({ applications: allApps });
+  }
+
+  const idsParam = request.nextUrl.searchParams.get("ids");
+  if (idsParam) {
+    const allowedIds = new Set(
+      idsParam
+        .split(",")
+        .map((id) => id.trim())
+        .filter(Boolean)
+    );
+    return NextResponse.json({
+      applications: allApps.filter((a) => allowedIds.has(a.id)),
+    });
+  }
+
+  return NextResponse.json({ applications: [] });
 }
 
 export async function POST(request: NextRequest) {
@@ -25,7 +43,7 @@ export async function POST(request: NextRequest) {
     const parsed = ApplySchema.parse(body);
     const apiKeyOverride = request.headers.get("x-gemini-key") || undefined;
 
-    const job: JobPosting | undefined = getJobById(parsed.jobId) || parsed.jobSnapshot;
+    const job: JobPosting | undefined = (await getJobById(parsed.jobId)) || parsed.jobSnapshot;
     if (!job) {
       return NextResponse.json({ error: "Selected job posting not found." }, { status: 404 });
     }
@@ -57,7 +75,7 @@ export async function POST(request: NextRequest) {
       updatedAt: now,
     };
 
-    upsertApplication(record);
+    await upsertApplication(record);
     return NextResponse.json({ application: record }, { status: 201 });
   } catch (err) {
     if (err instanceof z.ZodError) {

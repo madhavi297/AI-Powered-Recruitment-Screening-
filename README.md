@@ -9,6 +9,18 @@ Instead of leaving candidates in an application black hole, VeriHire AI evaluate
 
 ---
 
+## Two Separate Portals (Students vs. Recruiters)
+
+- **Student & Applicant Portal (`/`)**: Students browse open roles, upload their resume (PDF/DOCX/TXT), get an instant 70% AI fit verdict + skill-gap feedback, take tailored AI assessments, and view **only their own** application history (`My Applications`).
+- **Direct Shareable Job Links (`/jobs/[id]`)**: Every job posted by a recruiter has a unique shareable link (e.g. `https://your-app.vercel.app/jobs/job-fullstack-ai`) that goes straight to that role's application & AI fit check.
+- **Recruiter Portal (`/recruiter`)**: Protected by an access passcode (`RECRUITER_ACCESS_CODE`, default demo code `RECRUITER-2026`). Recruiters post new jobs, copy shareable student apply links, and inspect all student evaluations & screening schedules.
+
+### Enabling Real Multi-User Sync on Vercel (Recommended)
+To make jobs posted by a recruiter on their laptop immediately visible to students on their phones:
+1. In **Vercel Dashboard -> Your Project -> Storage**, create a free **Upstash Redis** database (Vercel automatically adds `UPSTASH_REDIS_REST_URL` / `KV_REST_API_URL` and tokens).
+2. In **Settings -> Environment Variables**, set `RECRUITER_ACCESS_CODE` to a private passcode for your recruiters.
+3. Redeploy!
+
 ## Architecture
 
 ```

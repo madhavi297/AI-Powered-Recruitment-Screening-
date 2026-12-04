@@ -1,12 +1,14 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
   ArrowRight,
   Briefcase,
+  Building2,
   CheckCircle2,
   Cpu,
-  LayoutDashboard,
+  FileCheck2,
   MapPin,
   Search,
   ShieldCheck,
@@ -15,22 +17,23 @@ import {
 } from "lucide-react";
 import { ApiKeyModal } from "@/components/ApiKeyModal";
 import { CandidateFlowPanel } from "@/components/CandidateFlowPanel";
-import { RecruiterDashboard } from "@/components/RecruiterDashboard";
-import { SEED_APPLICATIONS, SEED_JOBS } from "@/data/seedJobs";
+import { SEED_JOBS } from "@/data/seedJobs";
 import { ApplicationRecord, JobPosting } from "@/types/recruitment";
 
-const STORAGE_APPS_KEY = "verihire_applications_v1";
-const STORAGE_JOBS_KEY = "verihire_custom_jobs_v1";
+const STORAGE_MY_APPS_KEY = "verihire_my_applications_v1";
 const SESSION_GEMINI_KEY = "verihire_session_gemini_key";
 
-export default function HomePage() {
-  const [activeTab, setActiveTab] = useState<"candidate" | "recruiter">("candidate");
+export default function StudentPortalPage() {
+  const [view, setView] = useState<"jobs" | "my-apps">("jobs");
   const [jobs, setJobs] = useState<JobPosting[]>(SEED_JOBS);
-  const [applications, setApplications] = useState<ApplicationRecord[]>(SEED_APPLICATIONS);
+  const [applicantCounts, setApplicantCounts] = useState<Record<string, number>>({});
+  const [myApplications, setMyApplications] = useState<ApplicationRecord[]>([]);
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
   const [selectedApplicationId, setSelectedApplicationId] = useState<string | undefined>(undefined);
   const [searchQuery, setSearchQuery] = useState("");
-  const [workModeFilter, setWorkModeFilter] = useState<"ALL" | "Remote" | "Hybrid" | "On-site">("ALL");
+  const [workModeFilter, setWorkModeFilter] = useState<"ALL" | "Remote" | "Hybrid" | "On-site">(
+    "ALL"
+  );
 
   const [geminiKey, setGeminiKey] = useState("");
   const [serverGeminiActive, setServerGeminiActive] = useState(false);
@@ -42,10 +45,19 @@ export default function HomePage() {
 
     async function hydrate() {
       try {
-        const [healthRes, jobsRes, appsRes] = await Promise.all([
+        const localRaw = window.localStorage.getItem(STORAGE_MY_APPS_KEY);
+        const localApps: ApplicationRecord[] = localRaw ? JSON.parse(localRaw) : [];
+        if (localApps.length > 0) {
+          setMyApplications(localApps);
+        }
+
+        const idsParam = localApps.map((a) => a.id).join(",");
+        const [healthRes, jobsRes, myAppsRes] = await Promise.all([
           fetch("/api/health"),
           fetch("/api/jobs"),
-          fetch("/api/applications"),
+          idsParam
+            ? fetch(`/api/applications?ids=${encodeURIComponent(idsParam)}`)
+            : Promise.resolve(null),
         ]);
 
         if (healthRes.ok) {
@@ -53,37 +65,31 @@ export default function HomePage() {
           setServerGeminiActive(Boolean(health.geminiConfigured));
         }
 
-        let serverJobs: JobPosting[] = SEED_JOBS;
         if (jobsRes.ok) {
           const jData = await jobsRes.json();
-          if (Array.isArray(jData.jobs)) serverJobs = jData.jobs;
+          if (Array.isArray(jData.jobs)) setJobs(jData.jobs);
+          if (jData.applicantCounts) setApplicantCounts(jData.applicantCounts);
         }
-        const localJobsRaw = window.localStorage.getItem(STORAGE_JOBS_KEY);
-        const localJobs: JobPosting[] = localJobsRaw ? JSON.parse(localJobsRaw) : [];
-        const mergedJobsMap = new Map<string, JobPosting>();
-        [...localJobs, ...serverJobs].forEach((j) => mergedJobsMap.set(j.id, j));
-        setJobs(Array.from(mergedJobsMap.values()));
 
-        let serverApps: ApplicationRecord[] = SEED_APPLICATIONS;
-        if (appsRes.ok) {
-          const aData = await appsRes.json();
-          if (Array.isArray(aData.applications)) serverApps = aData.applications;
-        }
-        const localAppsRaw = window.localStorage.getItem(STORAGE_APPS_KEY);
-        const localApps: ApplicationRecord[] = localAppsRaw ? JSON.parse(localAppsRaw) : [];
-        const mergedAppsMap = new Map<string, ApplicationRecord>();
-        [...serverApps, ...localApps].forEach((a) => {
-          const existing = mergedAppsMap.get(a.id);
-          if (!existing || new Date(a.updatedAt) > new Date(existing.updatedAt)) {
-            mergedAppsMap.set(a.id, a);
+        if (myAppsRes && myAppsRes.ok) {
+          const aData = await myAppsRes.json();
+          if (Array.isArray(aData.applications) && aData.applications.length > 0) {
+            const mergedMap = new Map<string, ApplicationRecord>();
+            [...localApps, ...aData.applications].forEach((a) => {
+              const prev = mergedMap.get(a.id);
+              if (!prev || new Date(a.updatedAt) > new Date(prev.updatedAt)) {
+                mergedMap.set(a.id, a);
+              }
+            });
+            setMyApplications(
+              Array.from(mergedMap.values()).sort(
+                (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+              )
+            );
           }
-        });
-        const mergedApps = Array.from(mergedAppsMap.values()).sort(
-          (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
-        );
-        setApplications(mergedApps);
+        }
       } catch (err) {
-        console.warn("Hydration fallback to local seed data:", err);
+        console.warn("Student portal hydration fallback:", err);
       }
     }
 
@@ -100,29 +106,16 @@ export default function HomePage() {
   }
 
   function handleApplicationUpdated(app: ApplicationRecord) {
-    setApplications((prev) => {
+    setMyApplications((prev) => {
       const next = [app, ...prev.filter((a) => a.id !== app.id)];
       try {
-        window.localStorage.setItem(STORAGE_APPS_KEY, JSON.stringify(next));
+        window.localStorage.setItem(STORAGE_MY_APPS_KEY, JSON.stringify(next));
       } catch {
         // Ignore quota errors
       }
       return next;
     });
     setSelectedApplicationId(app.id);
-  }
-
-  function handleJobCreated(job: JobPosting) {
-    setJobs((prev) => {
-      const next = [job, ...prev.filter((j) => j.id !== job.id)];
-      try {
-        const customOnly = next.filter((j) => j.isCustom);
-        window.localStorage.setItem(STORAGE_JOBS_KEY, JSON.stringify(customOnly));
-      } catch {
-        // Ignore quota errors
-      }
-      return next;
-    });
   }
 
   const filteredJobs = useMemo(() => {
@@ -146,8 +139,8 @@ export default function HomePage() {
   );
 
   const selectedApp = useMemo(
-    () => applications.find((a) => a.id === selectedApplicationId),
-    [applications, selectedApplicationId]
+    () => myApplications.find((a) => a.id === selectedApplicationId),
+    [myApplications, selectedApplicationId]
   );
 
   const geminiLive = Boolean(geminiKey || serverGeminiActive);
@@ -159,7 +152,7 @@ export default function HomePage() {
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div
             onClick={() => {
-              setActiveTab("candidate");
+              setView("jobs");
               setSelectedJobId(null);
               setSelectedApplicationId(undefined);
             }}
@@ -173,7 +166,7 @@ export default function HomePage() {
                 VeriHire <span className="text-indigo-600">AI</span>
               </span>
               <p className="text-[10px] font-medium text-slate-500">
-                Zero-Ghosting Screening & Skill Gate
+                Student &amp; Applicant Career Portal
               </p>
             </div>
           </div>
@@ -181,52 +174,165 @@ export default function HomePage() {
           <nav className="flex items-center gap-1.5 rounded-xl bg-slate-100 p-1">
             <button
               onClick={() => {
-                setActiveTab("candidate");
+                setView("jobs");
                 setSelectedJobId(null);
                 setSelectedApplicationId(undefined);
               }}
               className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold transition ${
-                activeTab === "candidate"
+                view === "jobs"
                   ? "bg-white text-slate-900 shadow-sm"
                   : "text-slate-600 hover:text-slate-900"
               }`}
             >
               <UserCheck className="h-3.5 w-3.5 text-indigo-600" />
-              Candidate Portal
+              Open Jobs
             </button>
             <button
-              onClick={() => setActiveTab("recruiter")}
+              onClick={() => {
+                setView("my-apps");
+                setSelectedJobId(null);
+              }}
               className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold transition ${
-                activeTab === "recruiter"
+                view === "my-apps"
                   ? "bg-white text-slate-900 shadow-sm"
                   : "text-slate-600 hover:text-slate-900"
               }`}
             >
-              <LayoutDashboard className="h-3.5 w-3.5 text-indigo-600" />
-              Recruiter Dashboard
-              <span className="rounded-full bg-indigo-100 px-1.5 py-0.5 text-[10px] font-extrabold text-indigo-700">
-                {applications.length}
-              </span>
+              <FileCheck2 className="h-3.5 w-3.5 text-indigo-600" />
+              My Applications
+              {myApplications.length > 0 && (
+                <span className="rounded-full bg-indigo-100 px-1.5 py-0.5 text-[10px] font-extrabold text-indigo-700">
+                  {myApplications.length}
+                </span>
+              )}
             </button>
           </nav>
 
-          <button
-            onClick={() => setShowApiModal(true)}
-            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
-              geminiLive
-                ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
-                : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-            }`}
-          >
-            <Cpu className="h-3.5 w-3.5" />
-            {geminiLive ? "Gemini AI Active" : "Built-in NLP Engine"}
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setShowApiModal(true)}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                geminiLive
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                  : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+              }`}
+            >
+              <Cpu className="h-3.5 w-3.5" />
+              {geminiLive ? "Gemini AI Active" : "Built-in NLP Engine"}
+            </button>
+            <Link
+              href="/recruiter"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-600"
+            >
+              <Building2 className="h-3.5 w-3.5" />
+              Recruiter Portal
+            </Link>
+          </div>
         </div>
       </header>
 
       {/* Main Content */}
       <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:py-8">
-        {activeTab === "candidate" && !selectedJob && (
+        {selectedJob ? (
+          <CandidateFlowPanel
+            job={selectedJob}
+            existingApplication={selectedApp}
+            geminiKey={geminiKey}
+            onBackToJobs={() => {
+              setSelectedJobId(null);
+              setSelectedApplicationId(undefined);
+            }}
+            onApplicationUpdated={handleApplicationUpdated}
+          />
+        ) : view === "my-apps" ? (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h1 className="text-xl font-bold text-slate-900">My Applications</h1>
+                <p className="text-xs text-slate-500">
+                  Track your resume fit reports, unlock AI assessments, and view screening slots.
+                </p>
+              </div>
+              <button
+                onClick={() => setView("jobs")}
+                className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700"
+              >
+                Browse Open Jobs
+              </button>
+            </div>
+
+            {myApplications.length === 0 ? (
+              <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center">
+                <p className="text-sm font-semibold text-slate-800">
+                  You haven&apos;t submitted an application yet.
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  Pick any open job and upload your resume for an instant 70% AI fit check.
+                </p>
+                <button
+                  onClick={() => setView("jobs")}
+                  className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white"
+                >
+                  Explore Jobs
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                {myApplications.map((app) => (
+                  <div
+                    key={app.id}
+                    className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
+                  >
+                    <div>
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <p className="text-xs font-bold text-indigo-600">{app.company}</p>
+                          <h3 className="text-base font-bold text-slate-900">{app.jobTitle}</h3>
+                        </div>
+                        <span
+                          className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                            app.status === "ADVANCED_TO_SCREENING"
+                              ? "bg-emerald-100 text-emerald-800"
+                              : app.status === "ACCEPTED_FOR_ASSESSMENT"
+                              ? "bg-indigo-100 text-indigo-800"
+                              : "bg-rose-100 text-rose-800"
+                          }`}
+                        >
+                          {app.resumeAnalysis.overallScore}% Fit
+                        </span>
+                      </div>
+                      <p className="mt-2 text-xs text-slate-600">
+                        {app.resumeAnalysis.verdictSummary}
+                      </p>
+                    </div>
+                    <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3">
+                      <span className="text-[11px] font-medium text-slate-500">
+                        {app.screeningSlot
+                          ? `Screening Pass: ${app.screeningSlot.passCode}`
+                          : app.evaluation
+                          ? `Assessment Score: ${app.evaluation.totalScore}%`
+                          : app.resumeAnalysis.passedThreshold
+                          ? "AI Assessment Ready"
+                          : "Feedback Available"}
+                      </span>
+                      <button
+                        onClick={() => {
+                          setSelectedJobId(app.jobId);
+                          setSelectedApplicationId(app.id);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-xl bg-slate-900 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-indigo-600"
+                      >
+                        Open Details
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : (
           <div className="space-y-8">
             {/* Hero Section */}
             <section className="bg-grid-slate relative overflow-hidden rounded-3xl border border-indigo-100 bg-white p-6 shadow-sm sm:p-10">
@@ -237,30 +343,35 @@ export default function HomePage() {
                 </div>
                 <h1 className="mt-4 text-3xl font-extrabold tracking-tight text-slate-900 sm:text-4xl">
                   Apply with confidence. Get an{" "}
-                  <span className="text-indigo-600">instant AI fit verdict</span>—never radio silence.
+                  <span className="text-indigo-600">instant AI fit verdict</span>—never radio
+                  silence.
                 </h1>
                 <p className="mt-3 text-sm leading-relaxed text-slate-600 sm:text-base">
                   Upload your resume to any job posting. Our AI detects whether your resume matches{" "}
-                  <span className="font-bold text-slate-900">&ge; 70%</span> of the JD requirements:
+                  <span className="font-bold text-slate-900">&ge; 70%</span> of the JD
+                  requirements:
                 </p>
 
                 <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-3.5">
                     <p className="text-xs font-bold text-slate-900">1. Instant 70% Fit Gate</p>
                     <p className="mt-1 text-xs text-slate-600">
-                      Below 70%? Immediate transparent rejection with missing skills & tips—never ghosted.
+                      Below 70%? Immediate transparent rejection with missing skills &amp; tips—never
+                      ghosted.
                     </p>
                   </div>
                   <div className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-3.5">
                     <p className="text-xs font-bold text-emerald-950">2. Tailored AI Assessment</p>
                     <p className="mt-1 text-xs text-emerald-800">
-                      &ge; 70% match? Resume is accepted and unlocks a custom skill-matched AI assignment.
+                      &ge; 70% match? Resume is accepted and unlocks a custom skill-matched AI
+                      assignment.
                     </p>
                   </div>
                   <div className="rounded-2xl border border-indigo-200 bg-indigo-50/60 p-3.5">
                     <p className="text-xs font-bold text-indigo-950">3. Actual Job Screening</p>
                     <p className="mt-1 text-xs text-indigo-900">
-                      Pass the AI assessment to automatically advance to the live screening test & book a slot.
+                      Pass the AI assessment to automatically advance to the live screening test
+                      &amp; book a slot.
                     </p>
                   </div>
                 </div>
@@ -275,7 +386,7 @@ export default function HomePage() {
                     Open Roles ({filteredJobs.length})
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Select any role to test instant AI resume screening and skill assessment.
+                    Select any role to check your resume fit and unlock your AI skill assessment.
                   </p>
                 </div>
 
@@ -311,7 +422,7 @@ export default function HomePage() {
               {/* Job Cards Grid */}
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 {filteredJobs.map((job) => {
-                  const applicantCount = applications.filter((a) => a.jobId === job.id).length;
+                  const count = applicantCounts[job.id] || 0;
                   return (
                     <div
                       key={job.id}
@@ -368,7 +479,7 @@ export default function HomePage() {
                       <div className="mt-5 flex items-center justify-between border-t border-slate-100 pt-4">
                         <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500">
                           <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
-                          {applicantCount} instant AI screen(s) completed
+                          {count} instant AI screen(s) completed
                         </span>
                         <button
                           onClick={() => {
@@ -377,7 +488,7 @@ export default function HomePage() {
                           }}
                           className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white transition group-hover:bg-indigo-600"
                         >
-                          Apply & Check Fit
+                          Apply &amp; Check Fit
                           <ArrowRight className="h-3.5 w-3.5" />
                         </button>
                       </div>
@@ -387,32 +498,6 @@ export default function HomePage() {
               </div>
             </section>
           </div>
-        )}
-
-        {activeTab === "candidate" && selectedJob && (
-          <CandidateFlowPanel
-            job={selectedJob}
-            existingApplication={selectedApp}
-            geminiKey={geminiKey}
-            onBackToJobs={() => {
-              setSelectedJobId(null);
-              setSelectedApplicationId(undefined);
-            }}
-            onApplicationUpdated={handleApplicationUpdated}
-          />
-        )}
-
-        {activeTab === "recruiter" && (
-          <RecruiterDashboard
-            jobs={jobs}
-            applications={applications}
-            onJobCreated={handleJobCreated}
-            onSelectJobForCandidate={(jobId, applicationId) => {
-              setSelectedJobId(jobId);
-              setSelectedApplicationId(applicationId);
-              setActiveTab("candidate");
-            }}
-          />
         )}
       </main>
 

@@ -5,11 +5,16 @@ import {
   Award,
   BarChart3,
   Briefcase,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
+  Database,
+  ExternalLink,
   FileText,
   Filter,
   Loader2,
+  LogOut,
   Plus,
   Sparkles,
   Users,
@@ -22,14 +27,12 @@ import { ScoreRing } from "./ScoreRing";
 interface RecruiterDashboardProps {
   jobs: JobPosting[];
   applications: ApplicationRecord[];
+  cloudStorageActive: boolean;
   onJobCreated: (job: JobPosting) => void;
-  onSelectJobForCandidate: (jobId: string, applicationId?: string) => void;
+  onLogout: () => void;
 }
 
-const STATUS_META: Record<
-  ApplicationStatus,
-  { label: string; badgeClass: string }
-> = {
+const STATUS_META: Record<ApplicationStatus, { label: string; badgeClass: string }> = {
   ADVANCED_TO_SCREENING: {
     label: "Actual Screening Test",
     badgeClass: "bg-emerald-100 text-emerald-800 border-emerald-200",
@@ -51,14 +54,17 @@ const STATUS_META: Record<
 export function RecruiterDashboard({
   jobs,
   applications,
+  cloudStorageActive,
   onJobCreated,
-  onSelectJobForCandidate,
+  onLogout,
 }: RecruiterDashboardProps) {
   const [statusFilter, setStatusFilter] = useState<ApplicationStatus | "ALL">("ALL");
+  const [jobFilter, setJobFilter] = useState<string>("ALL");
   const [selectedApp, setSelectedApp] = useState<ApplicationRecord | null>(
     applications[0] || null
   );
   const [showNewJobForm, setShowNewJobForm] = useState(false);
+  const [copiedJobId, setCopiedJobId] = useState<string | null>(null);
 
   // Create job form state
   const [title, setTitle] = useState("");
@@ -69,7 +75,9 @@ export function RecruiterDashboard({
   const [minExp, setMinExp] = useState(3);
   const [thresholdScore, setThresholdScore] = useState(70);
   const [summary, setSummary] = useState("");
-  const [requiredSkillsRaw, setRequiredSkillsRaw] = useState("TypeScript, React, Node.js, PostgreSQL, Docker");
+  const [requiredSkillsRaw, setRequiredSkillsRaw] = useState(
+    "TypeScript, React, Node.js, PostgreSQL, Docker"
+  );
   const [preferredSkillsRaw, setPreferredSkillsRaw] = useState("AWS, Redis, CI/CD");
   const [responsibilitiesRaw, setResponsibilitiesRaw] = useState(
     "Design and ship scalable full-stack features.\nCollaborate on API architecture and automated testing."
@@ -93,9 +101,20 @@ export function RecruiterDashboard({
   }, [applications]);
 
   const filteredApps = useMemo(() => {
-    if (statusFilter === "ALL") return applications;
-    return applications.filter((a) => a.status === statusFilter);
-  }, [applications, statusFilter]);
+    return applications.filter((a) => {
+      if (statusFilter !== "ALL" && a.status !== statusFilter) return false;
+      if (jobFilter !== "ALL" && a.jobId !== jobFilter) return false;
+      return true;
+    });
+  }, [applications, statusFilter, jobFilter]);
+
+  function copyShareLink(jobId: string) {
+    const origin = typeof window !== "undefined" ? window.location.origin : "";
+    const url = `${origin}/jobs/${jobId}`;
+    navigator.clipboard?.writeText(url);
+    setCopiedJobId(jobId);
+    setTimeout(() => setCopiedJobId(null), 2200);
+  }
 
   async function handleCreateJob(e: React.FormEvent) {
     e.preventDefault();
@@ -143,6 +162,7 @@ export function RecruiterDashboard({
       setShowNewJobForm(false);
       setTitle("");
       setSummary("");
+      copyShareLink(data.job.id);
     } catch (err) {
       setJobError(err instanceof Error ? err.message : "Failed to create job");
     } finally {
@@ -152,23 +172,60 @@ export function RecruiterDashboard({
 
   return (
     <div className="space-y-6">
-      {/* Top Action Bar & KPIs */}
+      {/* Top Action Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold text-slate-900">Recruiter Command Center</h2>
           <p className="text-xs text-slate-500">
-            100% of applicants receive instant AI feedback—only skill-verified talent enters your screening queue.
+            Post jobs, share direct student apply links, and review skill-verified applicants.
           </p>
         </div>
-        <button
-          onClick={() => setShowNewJobForm((v) => !v)}
-          className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-indigo-700"
-        >
-          {showNewJobForm ? <X className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
-          {showNewJobForm ? "Close Job Builder" : "Post New Job"}
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setShowNewJobForm((v) => !v)}
+            className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-indigo-700"
+          >
+            {showNewJobForm ? <X className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
+            {showNewJobForm ? "Close Job Builder" : "Post New Job"}
+          </button>
+          <button
+            onClick={onLogout}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            Sign Out
+          </button>
+        </div>
       </div>
 
+      {/* Cloud Database Status Banner */}
+      <div
+        className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-3.5 text-xs ${
+          cloudStorageActive
+            ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+            : "border-amber-200 bg-amber-50 text-amber-900"
+        }`}
+      >
+        <div className="flex items-center gap-2">
+          <Database className="h-4 w-4 shrink-0" />
+          <span>
+            {cloudStorageActive ? (
+              <>
+                <strong>Shared Cloud Database Active:</strong> Jobs you post and student
+                applications sync across all devices in real time.
+              </>
+            ) : (
+              <>
+                <strong>Temporary Serverless Storage Mode:</strong> To sync jobs and applications
+                between separate recruiters &amp; students on Vercel, connect free{" "}
+                <strong>Upstash Redis</strong> in Vercel Dashboard -&gt; Storage.
+              </>
+            )}
+          </span>
+        </div>
+      </div>
+
+      {/* KPIs */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {[
           {
@@ -225,7 +282,7 @@ export function RecruiterDashboard({
               Create Custom Job Posting
             </h3>
             <span className="text-xs font-semibold text-indigo-600">
-              Auto-generates custom AI Resume Gate + Assessment
+              Generates shareable Student Apply Link automatically
             </span>
           </div>
 
@@ -242,7 +299,7 @@ export function RecruiterDashboard({
                 required
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="e.g., Staff Cloud Architect"
+                placeholder="e.g., Junior Full-Stack Developer"
                 className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
               />
             </div>
@@ -272,7 +329,9 @@ export function RecruiterDashboard({
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700">Min Experience (Yrs)</label>
+              <label className="block text-xs font-semibold text-slate-700">
+                Min Experience (Yrs)
+              </label>
               <input
                 type="number"
                 min={0}
@@ -361,11 +420,64 @@ export function RecruiterDashboard({
               className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-60"
             >
               {creatingJob && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              Publish Job Posting
+              Publish Job &amp; Copy Apply Link
             </button>
           </div>
         </form>
       )}
+
+      {/* Shareable Job Links Strip */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
+          <h3 className="text-sm font-bold text-slate-900">
+            Active Job Postings &amp; Shareable Student Links ({jobs.length})
+          </h3>
+          <span className="text-[11px] text-slate-500">
+            Copy a direct job link to share in LinkedIn posts, college groups, or emails
+          </span>
+        </div>
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          {jobs.map((job) => {
+            const count = applications.filter((a) => a.jobId === job.id).length;
+            const copied = copiedJobId === job.id;
+            return (
+              <div
+                key={job.id}
+                className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3"
+              >
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-bold text-slate-900">{job.title}</p>
+                  <p className="truncate text-[11px] text-slate-500">
+                    {job.company} · {job.thresholdScore}% gate · {count} applicant(s)
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    onClick={() => copyShareLink(job.id)}
+                    className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition ${
+                      copied
+                        ? "border-emerald-300 bg-emerald-50 text-emerald-700"
+                        : "border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                    }`}
+                  >
+                    {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                    {copied ? "Copied Link!" : "Copy Apply Link"}
+                  </button>
+                  <a
+                    href={`/jobs/${job.id}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 hover:text-indigo-600"
+                    title="Preview student apply page"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
 
       {/* Pipeline Table + Inspector */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
@@ -373,30 +485,45 @@ export function RecruiterDashboard({
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-4">
             <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
               <Filter className="h-4 w-4 text-slate-400" />
-              Candidate Screening Pipeline ({filteredApps.length})
+              Candidate Pipeline ({filteredApps.length})
             </h3>
-            <div className="flex flex-wrap gap-1.5">
-              {(
-                [
-                  { id: "ALL", label: "All" },
-                  { id: "ADVANCED_TO_SCREENING", label: "Screening Ready" },
-                  { id: "ACCEPTED_FOR_ASSESSMENT", label: "In Assessment" },
-                  { id: "REJECTED_LOW_MATCH", label: "Rejected (<70%)" },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  onClick={() => setStatusFilter(tab.id)}
-                  className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
-                    statusFilter === tab.id
-                      ? "bg-slate-900 text-white"
-                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={jobFilter}
+                onChange={(e) => setJobFilter(e.target.value)}
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700"
+              >
+                <option value="ALL">All Jobs</option>
+                {jobs.map((j) => (
+                  <option key={j.id} value={j.id}>
+                    {j.title}
+                  </option>
+                ))}
+              </select>
             </div>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5 border-b border-slate-100 px-4 py-2.5">
+            {(
+              [
+                { id: "ALL", label: "All" },
+                { id: "ADVANCED_TO_SCREENING", label: "Screening Ready" },
+                { id: "ACCEPTED_FOR_ASSESSMENT", label: "In Assessment" },
+                { id: "REJECTED_LOW_MATCH", label: "Rejected (<70%)" },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                onClick={() => setStatusFilter(tab.id)}
+                className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                  statusFilter === tab.id
+                    ? "bg-slate-900 text-white"
+                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
           </div>
 
           <div className="divide-y divide-slate-100">
@@ -477,15 +604,20 @@ export function RecruiterDashboard({
           {!selectedApp ? (
             <div className="flex h-full flex-col items-center justify-center py-16 text-center text-xs text-slate-400">
               <FileText className="h-8 w-8 text-slate-300" />
-              <p className="mt-2">Select a candidate from the pipeline to inspect AI evaluation details.</p>
+              <p className="mt-2">
+                Select a candidate from the pipeline to inspect AI evaluation details.
+              </p>
             </div>
           ) : (
             <div className="space-y-4">
               <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-4">
                 <div>
-                  <h4 className="text-base font-bold text-slate-900">{selectedApp.candidateName}</h4>
+                  <h4 className="text-base font-bold text-slate-900">
+                    {selectedApp.candidateName}
+                  </h4>
                   <p className="text-xs text-slate-500">
-                    Applied for <span className="font-semibold text-slate-700">{selectedApp.jobTitle}</span>
+                    Applied for{" "}
+                    <span className="font-semibold text-slate-700">{selectedApp.jobTitle}</span>
                   </p>
                   <p className="mt-0.5 text-[11px] text-slate-400">{selectedApp.candidateEmail}</p>
                 </div>
@@ -547,6 +679,15 @@ export function RecruiterDashboard({
                 </div>
               )}
 
+              {selectedApp.submission?.practicalResponse && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
+                  <p className="font-bold text-slate-800">Candidate Practical Submission</p>
+                  <p className="mt-1 max-h-32 overflow-y-auto whitespace-pre-line text-slate-600">
+                    {selectedApp.submission.practicalResponse}
+                  </p>
+                </div>
+              )}
+
               {selectedApp.screeningSlot && (
                 <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-xs text-emerald-900">
                   <div className="flex items-center gap-1.5 font-bold">
@@ -559,13 +700,6 @@ export function RecruiterDashboard({
                   </p>
                 </div>
               )}
-
-              <button
-                onClick={() => onSelectJobForCandidate(selectedApp.jobId, selectedApp.id)}
-                className="w-full rounded-xl border border-slate-200 bg-white py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                Open Full Candidate View
-              </button>
             </div>
           )}
         </div>

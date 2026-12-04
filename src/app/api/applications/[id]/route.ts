@@ -22,7 +22,7 @@ export async function PATCH(
     const parsed = PatchSchema.parse(body);
 
     const existing: ApplicationRecord | undefined =
-      getApplicationById(context.params.id) || parsed.applicationSnapshot;
+      (await getApplicationById(context.params.id)) || parsed.applicationSnapshot;
 
     if (!existing) {
       return NextResponse.json({ error: "Application not found" }, { status: 404 });
@@ -38,7 +38,7 @@ export async function PATCH(
       updatedAt: new Date().toISOString(),
     };
 
-    upsertApplication(updated);
+    await upsertApplication(updated);
     return NextResponse.json({ application: updated });
   } catch (err) {
     if (err instanceof z.ZodError) {

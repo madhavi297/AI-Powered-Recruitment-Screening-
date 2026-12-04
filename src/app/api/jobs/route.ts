@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { createJob, listJobs } from "@/lib/storage";
+import { isRecruiterRequestAuthenticated } from "@/lib/recruiterAuth";
+import { createJob, listApplications, listJobs } from "@/lib/storage";
 import { JobPosting } from "@/types/recruitment";
 
 const CreateJobSchema = z.object({
@@ -20,11 +21,22 @@ const CreateJobSchema = z.object({
 });
 
 export async function GET() {
-  const jobs = listJobs();
-  return NextResponse.json({ jobs });
+  const [jobs, apps] = await Promise.all([listJobs(), listApplications()]);
+  const applicantCounts: Record<string, number> = {};
+  for (const app of apps) {
+    applicantCounts[app.jobId] = (applicantCounts[app.jobId] || 0) + 1;
+  }
+  return NextResponse.json({ jobs, applicantCounts });
 }
 
 export async function POST(request: NextRequest) {
+  if (!isRecruiterRequestAuthenticated()) {
+    return NextResponse.json(
+      { error: "Recruiter authentication required to post jobs." },
+      { status: 401 }
+    );
+  }
+
   try {
     const body = await request.json();
     const parsed = CreateJobSchema.parse(body);
@@ -36,7 +48,7 @@ export async function POST(request: NextRequest) {
       isCustom: true,
     };
 
-    createJob(newJob);
+    await createJob(newJob);
     return NextResponse.json({ job: newJob }, { status: 201 });
   } catch (err) {
     if (err instanceof z.ZodError) {

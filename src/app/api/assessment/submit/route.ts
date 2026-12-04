@@ -19,7 +19,7 @@ export async function POST(request: NextRequest) {
     const apiKeyOverride = request.headers.get("x-gemini-key") || undefined;
 
     const existing: ApplicationRecord | undefined =
-      getApplicationById(parsed.applicationId) || parsed.applicationSnapshot;
+      (await getApplicationById(parsed.applicationId)) || parsed.applicationSnapshot;
 
     if (!existing || !existing.assessment) {
       return NextResponse.json(
@@ -49,7 +49,7 @@ export async function POST(request: NextRequest) {
       updatedAt: new Date().toISOString(),
     };
 
-    upsertApplication(updated);
+    await upsertApplication(updated);
     return NextResponse.json({ application: updated, evaluation });
   } catch (err) {
     if (err instanceof z.ZodError) {
